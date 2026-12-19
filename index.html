@@ -1,0 +1,514 @@
+<!DOCTYPE html>
+<html lang="zh-Hant">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<title>手機噪音計與頻譜分析 V2</title>
+<style>
+*{box-sizing:border-box;-webkit-tap-highlight-color:transparent}
+body{margin:0;background:#e9ecef;color:#212529;font-family:"Microsoft JhengHei","PingFang TC","Noto Sans TC",system-ui,sans-serif;padding:env(safe-area-inset-top) 12px 24px}
+.wrap{max-width:640px;margin:0 auto}
+h1{font-size:18px;margin:14px 0 10px;display:flex;justify-content:space-between;align-items:baseline}
+h1 small{font-size:12px;color:#868e96;font-weight:400}
+.card{background:#fff;border-radius:14px;padding:14px;margin-bottom:12px;box-shadow:0 1px 3px rgba(0,0,0,.08)}
+.big{text-align:center}
+.num{font-size:96px;font-weight:700;line-height:1;font-variant-numeric:tabular-nums;transition:color .2s}
+.unit{font-size:20px;color:#868e96;margin-left:4px}
+.lvl{font-size:16px;margin-top:6px;min-height:22px;font-weight:600}
+.dom{font-size:13px;color:#495057;margin-top:2px;font-variant-numeric:tabular-nums}
+.meter{height:16px;background:#dee2e6;border-radius:8px;overflow:hidden;margin-top:12px}
+.meter i{display:block;height:100%;width:0;border-radius:8px;transition:background .2s}
+.scale{display:flex;justify-content:space-between;font-size:11px;color:#868e96;margin-top:2px}
+.stats{display:grid;grid-template-columns:repeat(4,1fr);gap:8px;text-align:center}
+.stats div{background:#f1f3f5;border-radius:10px;padding:8px 2px}
+.stats b{display:block;font-size:20px;font-variant-numeric:tabular-nums}
+.stats span{font-size:11px;color:#868e96}
+canvas{width:100%;display:block;touch-action:manipulation}
+.cv{height:230px}
+.tabs{display:flex;gap:6px;margin-bottom:8px}
+.tabs button{padding:9px 4px;font-size:14px;min-width:0}
+.row{display:flex;gap:8px;flex-wrap:wrap}
+button{flex:1;min-width:90px;border:0;border-radius:10px;padding:12px 8px;font-size:15px;font-weight:600;background:#dee2e6;color:#212529;cursor:pointer;font-family:inherit}
+button.main{background:#1c7ed6;color:#fff}
+button.main.on{background:#e03131}
+button.sel{background:#1c7ed6;color:#fff}
+button:disabled{opacity:.4}
+label{font-size:13px;color:#495057;display:block;margin-bottom:6px}
+input[type=range]{width:100%}
+.msg{font-size:13px;color:#e03131;min-height:18px;margin-top:8px}
+.note{font-size:12px;color:#868e96;line-height:1.6}
+.read{font-size:13px;color:#212529;min-height:20px;margin-top:6px;font-variant-numeric:tabular-nums}
+.ref{display:grid;grid-template-columns:auto 1fr;gap:2px 10px;font-size:12px;color:#495057}
+.ref b{font-variant-numeric:tabular-nums}
+.wf{position:relative;height:230px;background:#0b0b28;border-radius:6px;overflow:hidden}
+.wf canvas{height:100%;position:absolute;left:30px;top:0;width:calc(100% - 30px)}
+.wf span{position:absolute;left:2px;font-size:11px;color:#adb5bd;transform:translateY(-50%)}
+.hide{display:none}
+</style>
+</head>
+<body>
+<div class="wrap">
+  <h1>手機噪音計與頻譜分析 <small>V2・離線可用</small></h1>
+
+  <div class="card big">
+    <div><span class="num" id="num">--</span><span class="unit" id="unit">dB(A)</span></div>
+    <div class="lvl" id="lvl">按下「開始量測」並允許麥克風</div>
+    <div class="dom" id="dom">主頻 -- Hz</div>
+    <div class="meter"><i id="bar"></i></div>
+    <div class="scale"><span>20</span><span>40</span><span>60</span><span>80</span><span>100</span><span>120</span></div>
+    <div class="msg" id="msg"></div>
+  </div>
+
+  <div class="card">
+    <div class="stats">
+      <div><b id="sMin">--</b><span>最小</span></div>
+      <div><b id="sLeq">--</b><span>平均(Leq)</span></div>
+      <div><b id="sMax">--</b><span>最大</span></div>
+      <div><b id="sPk">--</b><span>峰值</span></div>
+    </div>
+  </div>
+
+  <div class="card">
+    <div class="tabs">
+      <button id="tBands" class="sel">1/3 八度頻帶</button>
+      <button id="tFft">頻譜 FFT</button>
+      <button id="tWater">頻譜圖</button>
+    </div>
+    <div id="vBands"><canvas id="cBands" class="cv"></canvas></div>
+    <div id="vFft" class="hide"><canvas id="cFft" class="cv"></canvas></div>
+    <div id="vWater" class="hide">
+      <div class="wf"><canvas id="cWater" width="320" height="230"></canvas></div>
+    </div>
+    <div class="read" id="read">—</div>
+    <div class="note" id="viewNote" style="margin-top:4px"></div>
+    <div class="row" style="margin-top:8px" id="peakCtl">
+      <button id="btnPkMode">峰值:緩降</button>
+      <button id="btnPkClr">清除峰值</button>
+    </div>
+  </div>
+
+  <div class="card">
+    <canvas id="chart" style="height:150px"></canvas>
+    <div class="note" style="margin-top:4px">總音量近 60 秒曲線(紅虛線 = 85 dB 長時間暴露注意線)</div>
+  </div>
+
+  <div class="card">
+    <div class="row">
+      <button class="main" id="btnStart">開始量測</button>
+      <button id="btnPause" disabled>暫停</button>
+      <button id="btnReset" disabled>重置統計</button>
+    </div>
+    <div class="row" style="margin-top:8px">
+      <button id="wA" class="sel">A 加權 dB(A)</button>
+      <button id="wZ">不加權 dB</button>
+    </div>
+    <div class="note" style="margin-top:6px">加權只影響上方總音量數字;頻帶與頻譜一律為不加權。</div>
+  </div>
+
+  <div class="card">
+    <label>校正值:<b id="offTxt">+90</b> dB(以標準分貝計對照調整,全部數據同步修正)</label>
+    <input type="range" id="off" min="60" max="120" step="0.5" value="90">
+    <div class="note" style="margin-top:8px">手機麥克風靈敏度各機型不同,未校正時數值僅供參考,非計量儀器。量測時已關閉回音消除、降噪與自動增益。手機麥克風在約 100 Hz 以下與 15 kHz 以上通常衰減,低頻、高頻數值偏低屬正常。</div>
+  </div>
+
+  <div class="card">
+    <div class="ref">
+      <b>30</b><span>耳語、安靜臥室</span>
+      <b>50</b><span>一般辦公室、小聲交談</span>
+      <b>60–70</b><span>正常交談、吸塵器遠處</span>
+      <b>85</b><span>長時間(約 8 小時)暴露的注意線</span>
+      <b>100+</b><span>機台噪音、電動工具,宜配戴耳塞</span>
+    </div>
+  </div>
+</div>
+
+<script>
+(function(){
+'use strict';
+var $=function(id){return document.getElementById(id)};
+var ctx=null,stream=null,src=null,analL=null,analS=null,tbuf=null,fbuf=null,pw=null,aNodes=[],aCorr=0;
+var running=false,paused=false,raf=0,lastT=0,lastUi=0,lastHist=0,lastWf=0,wake=null;
+var offset=90,weighting='A',corr=0,view='bands',peakMode='decay',sel=null;
+var smoothP=0,hasVal=false,st,hist=[],HIST_SEC=60;
+var FFT=8192,CALDB=8.173,CALLIN=Math.pow(10,CALDB/10);
+var NB=31,FC=[],bandW=[],bandR=new Float32Array(NB),pkB=new Float32Array(NB),agB=new Float32Array(NB);
+var pkF=null,agF=null,binHz=1,nBins=0,domF=0,domLvl=-Infinity;
+var WW=320,WH=230,rowBin=[],wfCtx=null,colImg=null,LUT=[];
+
+for(var n=-17;n<=13;n++)FC.push(1000*Math.pow(2,n/3));
+try{var o=parseFloat(localStorage.getItem('dbmeter_offset'));if(!isNaN(o)&&o>=60&&o<=120)offset=o}catch(e){}
+$('off').value=offset;showOff();
+function resetPeaks(){pkB.fill(-Infinity);agB.fill(0);if(pkF){pkF.fill(-Infinity);agF.fill(0)}}
+function resetStats(){st={minR:Infinity,maxR:-Infinity,sumP:0,t:0,pkR:-Infinity};hist.length=0;hasVal=false}
+resetStats();resetPeaks();
+
+function showOff(){$('offTxt').textContent=(offset>=0?'+':'')+offset.toFixed(1).replace(/\.0$/,'')}
+function fmt(r){return isFinite(r)?(r+offset).toFixed(1):'--'}
+function rawDb(p){return 10*Math.log10(Math.max(p,1e-12))+corr}
+function fcLabel(f){
+  if(f>=1000){var k=f/1000;return (k>=10?k.toFixed(1):k.toFixed(2)).replace(/\.?0+$/,'')+'k'}
+  return String(Math.round(f));
+}
+function hzLabel(f){return f>=1000?(f/1000).toFixed(2).replace(/\.?0+$/,'')+' kHz':Math.round(f)+' Hz'}
+
+/* 色盤(頻譜圖) */
+(function(){
+  var stops=[[0,[11,11,40]],[.25,[30,50,160]],[.5,[0,170,160]],[.7,[235,225,50]],[.85,[250,130,20]],[1,[225,30,30]]];
+  for(var i=0;i<256;i++){
+    var t=i/255,j=1;while(j<stops.length-1&&t>stops[j][0])j++;
+    var a=stops[j-1],b=stops[j],u=(t-a[0])/(b[0]-a[0]);
+    LUT.push([0,1,2].map(function(c){return Math.round(a[1][c]+(b[1][c]-a[1][c])*u)}));
+  }
+})();
+
+/* ---------- A 加權 ---------- */
+function bilinear(b2,b1,b0,a2,a1,a0,fs){
+  var c=2*fs,c2=c*c;
+  var B0=b2*c2+b1*c+b0,B1=-2*b2*c2+2*b0,B2=b2*c2-b1*c+b0;
+  var A0=a2*c2+a1*c+a0,A1=-2*a2*c2+2*a0,A2=a2*c2-a1*c+a0;
+  return {ff:[B0/A0,B1/A0,B2/A0],fb:[1,A1/A0,A2/A0]};
+}
+function buildA(){
+  var fs=ctx.sampleRate,TP=2*Math.PI;
+  var w1=TP*20.598997,w2=TP*107.65265,w3=TP*737.86223,w4=TP*12194.217;
+  var defs=[bilinear(1,0,0,1,2*w1,w1*w1,fs),bilinear(1,0,0,1,w2+w3,w2*w3,fs),bilinear(0,0,w4*w4,1,2*w4,w4*w4,fs)];
+  aNodes=defs.map(function(d){return ctx.createIIRFilter(d.ff,d.fb)});
+  var f=new Float32Array([1000]),m=new Float32Array(1),p=new Float32Array(1),g=1;
+  aNodes.forEach(function(nd){nd.getFrequencyResponse(f,m,p);g*=m[0]});
+  aCorr=g>0?-20*Math.log10(g):0;
+}
+function connectChain(){
+  try{src.disconnect()}catch(e){}
+  aNodes.forEach(function(nd){try{nd.disconnect()}catch(e){}});
+  src.connect(analS);
+  if(weighting==='A'){
+    src.connect(aNodes[0]);aNodes[0].connect(aNodes[1]);aNodes[1].connect(aNodes[2]);aNodes[2].connect(analL);corr=aCorr;
+  }else{src.connect(analL);corr=0}
+  $('unit').textContent=weighting==='A'?'dB(A)':'dB';
+}
+
+/* ---------- 頻帶權重與頻譜圖列對應 ---------- */
+function prepBands(){
+  var sr=ctx.sampleRate;binHz=sr/FFT;nBins=analS.frequencyBinCount;
+  bandW=FC.map(function(fc){
+    var lo=fc/Math.pow(2,1/6),hi=fc*Math.pow(2,1/6),list=[];
+    var k0=Math.max(1,Math.floor(lo/binHz)-1),k1=Math.min(nBins-1,Math.ceil(hi/binHz)+1);
+    for(var k=k0;k<=k1;k++){
+      var a=Math.max(lo,(k-.5)*binHz),b=Math.min(hi,(k+.5)*binHz);
+      if(b>a)list.push([k,(b-a)/binHz]);
+    }
+    return list;
+  });
+  pkF=new Float32Array(nBins);agF=new Float32Array(nBins);pkF.fill(-Infinity);
+  rowBin=[];
+  for(var r=0;r<WH;r++){
+    var f=20000*Math.pow(20/20000,r/(WH-1));
+    rowBin.push(Math.min(nBins-1,Math.max(1,Math.round(f/binHz))));
+  }
+  wfCtx=$('cWater').getContext('2d');wfCtx.fillStyle='#0b0b28';wfCtx.fillRect(0,0,WW,WH);
+  colImg=wfCtx.createImageData(1,WH);
+}
+function upPeak(pk,ag,i,r,dt){
+  var p=pk[i];
+  if(!(p>-Infinity)||r>=p){pk[i]=r;ag[i]=0}
+  else if(peakMode==='decay'){ag[i]+=dt;if(ag[i]>1.5)pk[i]=Math.max(r,p-10*dt)}
+}
+
+/* ---------- 主迴圈 ---------- */
+function loop(ts){
+  raf=requestAnimationFrame(loop);
+  if(!running)return;
+  var dt=lastT?Math.min((ts-lastT)/1000,0.2):0.016;lastT=ts;
+  if(paused)return;
+  /* 總音量 */
+  analL.getFloatTimeDomainData(tbuf);
+  var s=0,pk=0,i,v,a;
+  for(i=0;i<tbuf.length;i++){v=tbuf[i];s+=v*v;a=v<0?-v:v;if(a>pk)pk=a}
+  var ms=s/tbuf.length;
+  var alpha=1-Math.exp(-dt/0.125);
+  smoothP=hasVal?smoothP+alpha*(ms-smoothP):ms;hasVal=true;
+  var r=rawDb(smoothP),pr=20*Math.log10(Math.max(pk,1e-6))+corr;
+  if(r<st.minR)st.minR=r;if(r>st.maxR)st.maxR=r;if(pr>st.pkR)st.pkR=pr;
+  st.sumP+=ms*dt;st.t+=dt;
+  var now=performance.now();
+  if(now-lastHist>100){lastHist=now;hist.push({t:now,r:r});while(hist.length&&now-hist[0].t>HIST_SEC*1000)hist.shift()}
+  /* 頻譜 */
+  analS.getFloatFrequencyData(fbuf);
+  for(i=0;i<nBins;i++){v=fbuf[i];pw[i]=v>-200?Math.pow(10,v/10):0}
+  for(i=0;i<NB;i++){
+    var w=bandW[i],sum=0;
+    for(var j=0;j<w.length;j++)sum+=pw[w[j][0]]*w[j][1];
+    var br=sum>0?10*Math.log10(sum*CALLIN):-Infinity;
+    bandR[i]=br;upPeak(pkB,agB,i,br,dt);
+  }
+  var kmax=0,vmax=-Infinity,k0=Math.max(2,Math.round(50/binHz));
+  for(i=1;i<nBins;i++){
+    var fv=fbuf[i]>-200?fbuf[i]+CALDB:-Infinity;
+    upPeak(pkF,agF,i,fv,dt);
+    if(i>=k0&&fv>vmax){vmax=fv;kmax=i}
+  }
+  if(kmax>1&&kmax<nBins-1){
+    var A=fbuf[kmax-1],B=fbuf[kmax],C=fbuf[kmax+1],den=A-2*B+C,p=den!==0?0.5*(A-C)/den:0;
+    domF=(kmax+Math.max(-.5,Math.min(.5,p)))*binHz;domLvl=vmax;
+  }
+  if(now-lastWf>50){lastWf=now;pushCol()}
+  if(now-lastUi>90){lastUi=now;updateUi(r)}
+  drawView();drawHist();
+}
+
+function levelInfo(d){
+  if(d<40)return ['很安靜','#2f9e44'];
+  if(d<55)return ['安靜','#2f9e44'];
+  if(d<70)return ['一般交談程度','#e8a900'];
+  if(d<85)return ['偏吵雜','#f76707'];
+  if(d<100)return ['吵雜,長時間暴露建議護耳','#e03131'];
+  return ['非常大聲,請注意聽力防護','#c2255c'];
+}
+function updateUi(r){
+  var d=r+offset,li=levelInfo(d);
+  $('num').textContent=d.toFixed(1);$('num').style.color=li[1];
+  $('lvl').textContent=li[0];$('lvl').style.color=li[1];
+  $('bar').style.width=Math.max(0,Math.min(100,(d-20)))+'%';$('bar').style.background=li[1];
+  $('sMin').textContent=fmt(st.minR);$('sMax').textContent=fmt(st.maxR);$('sPk').textContent=fmt(st.pkR);
+  $('sLeq').textContent=st.t>0?fmt(rawDb(st.sumP/st.t)):'--';
+  $('dom').textContent=(domLvl+offset>35)?('主頻 '+hzLabel(domF)):'主頻 --';
+  updateRead();
+}
+function updateRead(){
+  var t='—';
+  if(view==='bands'){
+    if(sel!==null&&sel>=0&&sel<NB){
+      t=fcLabel(FC[sel])+' Hz 頻帶:現在 '+fmt(bandR[sel])+' dB,峰值 '+fmt(pkB[sel])+' dB';
+    }else{
+      var bi=-1,bv=-Infinity;for(var i=0;i<NB;i++)if(bandR[i]>bv){bv=bandR[i];bi=i}
+      if(bi>=0&&isFinite(bv))t='最高頻帶 '+fcLabel(FC[bi])+' Hz:'+fmt(bv)+' dB(點圖可查看各頻帶)';
+    }
+  }else if(view==='fft'){
+    if(sel!==null&&sel>0&&sel<nBins){
+      t=hzLabel(sel*binHz)+':現在 '+(fbuf?fmt(fbuf[sel]+CALDB):'--')+' dB,峰值 '+fmt(pkF[sel])+' dB';
+    }else if(domLvl+offset>35)t='主頻 '+hzLabel(domF)+'(點圖可查看各頻率)';
+  }
+  $('read').textContent=t;
+}
+
+/* ---------- 繪圖 ---------- */
+function fit(c){
+  var rc=c.getBoundingClientRect(),dpr=window.devicePixelRatio||1;
+  var w=Math.round(rc.width*dpr),h=Math.round(rc.height*dpr);
+  if(c.width!==w||c.height!==h){c.width=w;c.height=h}
+  var g=c.getContext('2d');g.setTransform(dpr,0,0,dpr,0,0);
+  return {g:g,W:rc.width,H:rc.height};
+}
+function grid(g,W,H,L,T,B,lo,hi,step){
+  var y=function(v){return T+(H-T-B)*(1-(Math.min(hi,Math.max(lo,v))-lo)/(hi-lo))};
+  g.font='11px sans-serif';g.lineWidth=1;
+  for(var v=lo;v<=hi;v+=step){
+    g.strokeStyle='#dee2e6';g.beginPath();g.moveTo(L,y(v));g.lineTo(W,y(v));g.stroke();
+    g.fillStyle='#868e96';g.fillText(v,2,Math.min(H-B,y(v)+4));
+  }
+  return y;
+}
+function drawBands(){
+  var f=fit($('cBands')),g=f.g,W=f.W,H=f.H;if(W<10)return;
+  var L=30,T=6,B=20,y,i,bw;
+  g.clearRect(0,0,W,H);
+  y=grid(g,W,H,L,T,B,0,110,20);
+  bw=(W-L)/NB;
+  g.fillStyle='#74c0fc';
+  for(i=0;i<NB;i++){
+    var d=bandR[i]+offset;if(!isFinite(d))continue;
+    var top=y(d);g.fillRect(L+i*bw+1,top,bw-2,y(0)-top);
+  }
+  if(sel!==null&&sel>=0&&sel<NB){g.fillStyle='rgba(28,126,214,.15)';g.fillRect(L+sel*bw,T,bw,H-T-B)}
+  g.beginPath();var st0=false;
+  for(i=0;i<NB;i++){
+    var p=pkB[i]+offset;if(!isFinite(p))continue;
+    var x=L+(i+.5)*bw;if(!st0){g.moveTo(x,y(p));st0=true}else g.lineTo(x,y(p));
+  }
+  g.strokeStyle='#e03131';g.lineWidth=2;g.lineJoin='round';g.stroke();
+  g.fillStyle='#e03131';
+  for(i=0;i<NB;i++){var p2=pkB[i]+offset;if(!isFinite(p2))continue;g.beginPath();g.arc(L+(i+.5)*bw,y(p2),2.2,0,6.283);g.fill()}
+  g.fillStyle='#868e96';g.font='11px sans-serif';g.textAlign='center';
+  for(i=0;i<NB;i++)if((i-5)%3===0)g.fillText(fcLabel(FC[i]),L+(i+.5)*bw,H-6);
+  g.textAlign='left';
+}
+function fx(f,L,W){return L+(W-L)*Math.log(f/20)/Math.log(1000)}
+function drawFft(){
+  var f=fit($('cFft')),g=f.g,W=f.W,H=f.H;if(W<10)return;
+  var L=30,T=6,B=20,k,y;
+  g.clearRect(0,0,W,H);
+  y=grid(g,W,H,L,T,B,-20,90,20);
+  [100,1000,10000].forEach(function(fr){
+    var x=fx(fr,L,W);g.strokeStyle='#ced4da';g.beginPath();g.moveTo(x,T);g.lineTo(x,H-B);g.stroke();
+  });
+  g.fillStyle='#868e96';g.textAlign='center';
+  [[20,'20'],[50,'50'],[100,'100'],[200,'200'],[500,'500'],[1000,'1k'],[2000,'2k'],[5000,'5k'],[10000,'10k'],[20000,'20k']].forEach(function(a){
+    var x=Math.min(W-10,Math.max(L+8,fx(a[0],L,W)));g.fillText(a[1],x,H-6);
+  });
+  g.textAlign='left';
+  if(!fbuf)return;
+  var ks=Math.max(1,Math.ceil(20/binHz)),ke=Math.min(nBins-1,Math.floor(20000/binHz));
+  g.beginPath();var first=true,x0=0,x1=0;
+  for(k=ks;k<=ke;k++){
+    var d=fbuf[k]>-200?fbuf[k]+CALDB+offset:-100,x=fx(k*binHz,L,W);
+    if(first){g.moveTo(x,y(d));x0=x;first=false}else g.lineTo(x,y(d));x1=x;
+  }
+  g.strokeStyle='#1c7ed6';g.lineWidth=1.5;g.lineJoin='round';g.stroke();
+  g.lineTo(x1,y(-20));g.lineTo(x0,y(-20));g.closePath();g.fillStyle='rgba(116,192,252,.35)';g.fill();
+  g.beginPath();first=true;
+  for(k=ks;k<=ke;k++){
+    var p=pkF[k];if(!isFinite(p))continue;
+    var xx=fx(k*binHz,L,W),yy=y(p+offset);
+    if(first){g.moveTo(xx,yy);first=false}else g.lineTo(xx,yy);
+  }
+  g.strokeStyle='#e03131';g.lineWidth=1.5;g.stroke();
+  if(sel!==null&&sel>0&&sel<nBins){var xs=fx(sel*binHz,L,W);g.strokeStyle='#1c7ed6';g.beginPath();g.moveTo(xs,T);g.lineTo(xs,H-B);g.stroke()}
+}
+function pushCol(){
+  if(!wfCtx)return;
+  wfCtx.drawImage($('cWater'),-1,0);
+  var dat=colImg.data;
+  for(var r=0;r<WH;r++){
+    var d=fbuf[rowBin[r]]>-200?fbuf[rowBin[r]]+CALDB+offset:-100;
+    var t=(d-10)/80;t=t<0?0:t>1?1:t;var c=LUT[(t*255)|0],o=r*4;
+    dat[o]=c[0];dat[o+1]=c[1];dat[o+2]=c[2];dat[o+3]=255;
+  }
+  wfCtx.putImageData(colImg,WW-1,0);
+}
+function drawView(){if(view==='bands')drawBands();else if(view==='fft')drawFft()}
+function drawHist(){
+  var c=$('chart'),f=fit(c),g=f.g,W=f.W,H=f.H;if(W<10)return;
+  var L=28,lo=20,hi=120;g.clearRect(0,0,W,H);
+  var y=grid(g,W,H,L,0,0,lo,hi,20);
+  g.strokeStyle='#e03131';g.setLineDash([5,4]);g.beginPath();g.moveTo(L,y(85));g.lineTo(W,y(85));g.stroke();g.setLineDash([]);
+  if(hist.length>1){
+    var nw=hist[hist.length-1].t;g.beginPath();
+    hist.forEach(function(p,i){
+      var x=W-(nw-p.t)/(HIST_SEC*1000)*(W-L),yy=y(p.r+offset);
+      if(i===0)g.moveTo(x,yy);else g.lineTo(x,yy);
+    });
+    g.strokeStyle='#1c7ed6';g.lineWidth=2;g.lineJoin='round';g.stroke();
+  }
+}
+
+/* ---------- 分頁與互動 ---------- */
+var NOTES={
+  bands:'藍色柱 = 各 1/3 八度頻帶的即時音量(31 帶,約 20 Hz–20 kHz);紅色曲線 = 各頻帶峰值。',
+  fft:'藍色 = 即時頻譜(FFT,對數頻率軸,縱軸為單一頻點能量);紅色 = 各頻率峰值曲線。',
+  water:'橫軸為時間(右邊最新,約 16 秒),縱軸為頻率(上高下低,對數),顏色越亮 = 越大聲。'
+};
+function showView(v){
+  view=v;sel=null;
+  $('vBands').classList.toggle('hide',v!=='bands');
+  $('vFft').classList.toggle('hide',v!=='fft');
+  $('vWater').classList.toggle('hide',v!=='water');
+  $('tBands').classList.toggle('sel',v==='bands');
+  $('tFft').classList.toggle('sel',v==='fft');
+  $('tWater').classList.toggle('sel',v==='water');
+  $('peakCtl').classList.toggle('hide',v==='water');
+  $('viewNote').textContent=NOTES[v];
+  drawView();updateRead();
+}
+$('tBands').onclick=function(){showView('bands')};
+$('tFft').onclick=function(){showView('fft')};
+$('tWater').onclick=function(){showView('water')};
+$('btnPkMode').onclick=function(){
+  peakMode=peakMode==='decay'?'hold':'decay';
+  $('btnPkMode').textContent=peakMode==='decay'?'峰值:緩降':'峰值:永久保持';
+};
+$('btnPkClr').onclick=function(){resetPeaks();drawView()};
+$('cBands').addEventListener('pointerdown',function(e){
+  var rc=this.getBoundingClientRect(),L=30,bw=(rc.width-L)/NB,i=Math.floor((e.clientX-rc.left-L)/bw);
+  sel=(i>=0&&i<NB)?(sel===i?null:i):null;drawView();updateRead();
+});
+$('cFft').addEventListener('pointerdown',function(e){
+  var rc=this.getBoundingClientRect(),L=30,u=(e.clientX-rc.left-L)/(rc.width-L);
+  if(u<0||u>1){sel=null}else{var fr=20*Math.pow(1000,u);sel=Math.round(fr/binHz)}
+  drawView();updateRead();
+});
+
+/* ---------- 啟動 / 停止 ---------- */
+function setMsg(t){$('msg').textContent=t||''}
+async function start(){
+  setMsg('');
+  try{
+    var AC=window.AudioContext||window.webkitAudioContext;
+    if(!AC||!navigator.mediaDevices||!navigator.mediaDevices.getUserMedia)throw {name:'NoSupport'};
+    ctx=new AC();
+    stream=await navigator.mediaDevices.getUserMedia({audio:{echoCancellation:false,noiseSuppression:false,autoGainControl:false}});
+    if(ctx.state==='suspended')await ctx.resume();
+    src=ctx.createMediaStreamSource(stream);
+    analL=ctx.createAnalyser();analL.fftSize=4096;analL.smoothingTimeConstant=0;
+    analS=ctx.createAnalyser();analS.fftSize=FFT;analS.smoothingTimeConstant=0.5;
+    tbuf=new Float32Array(analL.fftSize);fbuf=new Float32Array(analS.frequencyBinCount);pw=new Float32Array(analS.frequencyBinCount);
+    buildA();connectChain();prepBands();
+    resetStats();resetPeaks();paused=false;lastT=0;running=true;
+    $('btnStart').textContent='停止量測';$('btnStart').classList.add('on');
+    $('btnPause').disabled=false;$('btnReset').disabled=false;$('btnPause').textContent='暫停';
+    $('lvl').textContent='量測中…';
+    cancelAnimationFrame(raf);raf=requestAnimationFrame(loop);
+    try{if(navigator.wakeLock)wake=await navigator.wakeLock.request('screen')}catch(e){}
+  }catch(e){
+    cleanup();
+    var nm=e&&e.name;
+    if(nm==='NotAllowedError'||nm==='SecurityError')setMsg('麥克風權限被拒絕:請在瀏覽器網址列旁的網站設定中允許麥克風,再重新整理。若是在 App 內建預覽開啟,請改用手機瀏覽器開啟。');
+    else if(nm==='NotFoundError')setMsg('找不到麥克風裝置。');
+    else if(nm==='NoSupport')setMsg('此環境不支援麥克風,請用手機瀏覽器(Chrome 或 Safari)開啟,且網址需為 HTTPS 或本機檔案。');
+    else setMsg('無法啟動麥克風:'+(nm||e));
+  }
+}
+function cleanup(){
+  running=false;cancelAnimationFrame(raf);
+  try{if(stream)stream.getTracks().forEach(function(t){t.stop()})}catch(e){}
+  try{if(ctx)ctx.close()}catch(e){}
+  try{if(wake)wake.release()}catch(e){}
+  stream=null;ctx=null;src=null;wake=null;
+  $('btnStart').textContent='開始量測';$('btnStart').classList.remove('on');
+  $('btnPause').disabled=true;$('btnReset').disabled=true;
+}
+$('btnStart').onclick=function(){if(running){cleanup();$('lvl').textContent='已停止(統計保留)'}else start()};
+$('btnPause').onclick=function(){
+  paused=!paused;$('btnPause').textContent=paused?'繼續':'暫停';
+  $('lvl').textContent=paused?'已暫停':'量測中…';
+};
+$('btnReset').onclick=function(){
+  resetStats();resetPeaks();
+  $('sMin').textContent=$('sMax').textContent=$('sPk').textContent=$('sLeq').textContent='--';
+};
+function setW(w){
+  weighting=w;
+  $('wA').classList.toggle('sel',w==='A');$('wZ').classList.toggle('sel',w==='Z');
+  if(running){connectChain();resetStats()}else $('unit').textContent=w==='A'?'dB(A)':'dB';
+}
+$('wA').onclick=function(){setW('A')};
+$('wZ').onclick=function(){setW('Z')};
+$('off').oninput=function(){
+  offset=parseFloat(this.value);showOff();
+  try{localStorage.setItem('dbmeter_offset',String(offset))}catch(e){}
+  if(hasVal)updateUi(rawDb(smoothP));
+  drawView();drawHist();
+};
+document.addEventListener('visibilitychange',function(){
+  if(!document.hidden&&running){
+    if(ctx&&ctx.state==='suspended')ctx.resume();
+    try{if(navigator.wakeLock)navigator.wakeLock.request('screen').then(function(w){wake=w}).catch(function(){})}catch(e){}
+  }
+});
+window.addEventListener('resize',function(){drawView();drawHist()});
+
+/* 頻譜圖頻率標籤 */
+(function(){
+  var box=document.querySelector('.wf');
+  [[10000,'10k'],[1000,'1k'],[100,'100'],[20,'20']].forEach(function(a){
+    var s=document.createElement('span');
+    var p=Math.log(20000/a[0])/Math.log(1000);
+    s.textContent=a[1];s.style.top=Math.max(8,Math.min(WH-8,p*WH))+'px';
+    s.style.top=(Math.max(0.035,Math.min(0.965,p))*100)+'%';
+    box.appendChild(s);
+  });
+})();
+showView('bands');drawHist();
+})();
+</script>
+</body>
+</html>
